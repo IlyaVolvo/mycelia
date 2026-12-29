@@ -11,6 +11,7 @@ import filtersRoute from "./routes/filters.js";
 import healthRoute from "./routes/health.js";
 import placesRoute from "./routes/places.js";
 import taxonomyRoute from "./routes/taxonomy.js";
+import usersRoute from "./routes/users.js";
 
 type AppOptions = {
   sql?: SqlClient;
@@ -43,6 +44,7 @@ export const createApp = async (options?: AppOptions): Promise<FastifyInstance> 
   });
 
   await app.register(healthRoute);
+  await app.register(usersRoute);
   await app.register(placesRoute);
   await app.register(taxonomyRoute);
   await app.register(filtersRoute);

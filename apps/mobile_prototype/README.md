@@ -1,12 +1,14 @@
 # Mycelia Clickable Flutter Prototype
 
-This is a clickable prototype of the v1 flow and edge-case interactions.
+This is a clickable prototype of the local-first v1 flow and edge-case interactions.
 
 ## Included
 
-- Primary screens: sign-in, group select, map home, add place, quick create, place detail, tags manager, create tag, filters.
+- Primary screens: local profile, collection select, Google Maps-backed map home, add place, quick create, place detail, tags manager, create tag, filters.
 - Edge-case screens: offline queue, sync failure recovery, session expiry, empty taxonomy onboarding, location permission denied fallback.
 - Global toggles on the home screen to simulate app conditions.
+- Live filtering that restricts visible map places and list items.
+- Proximity alert simulation for places matching active selection criteria.
 
 ## Run
 
@@ -20,6 +22,7 @@ flutter run
 
 ## Notes
 
-- This prototype uses in-memory state only and does not call backend APIs.
+- This prototype uses local in-memory state only and does not require backend APIs.
 - Route map is defined in lib/main.dart.
 - Screen implementations are in lib/screens/flow_screens.dart.
+- Google Maps SDK keys are required on device builds to render the embedded map surface.

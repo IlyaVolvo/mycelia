@@ -1,5 +1,7 @@
 # Mycelia v1 Flows
 
+> Superseded by `v2-navigation-and-screens.md` and `v2-proximity.md`. Kept for history.
+
 This document defines end-to-end user and system flows for v1.
 
 ## Implementation Sequence for Current Phase

@@ -1,5 +1,7 @@
 # Mycelia v1 Medium-Fidelity UI Specification
 
+> Partly superseded: screens and navigation are now in `v2-navigation-and-screens.md`. The component and tag rules here still apply unless v2 says otherwise.
+
 This specification upgrades the low-fidelity mockups into implementation-ready interaction and layout rules for Flutter.
 
 Companion docs:

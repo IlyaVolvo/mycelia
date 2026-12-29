@@ -1,5 +1,7 @@
-import type { FastifyInstance, FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
+
+import { isMutationRole, resolveGroupMembership } from "../auth.js";
 
 const paramsSchema = z.object({
   groupId: z.string().uuid()
@@ -28,58 +30,34 @@ const createNodeSchema = z.object({
   category: z.enum(["species", "terrain", "condition", "season"]),
   parentId: z.string().uuid().nullable().optional(),
   iconKey: z.string().min(1).max(120).optional(),
-  color: z.string().max(20).optional()
+  color: z.string().max(20).optional(),
+  requiredFacetKeys: z.array(z.string().min(1).max(80)).max(32).optional()
 });
 
 const updateNodeSchema = z
   .object({
     name: z.string().min(1).max(120).optional(),
     iconKey: z.string().min(1).max(120).optional(),
-    color: z.string().max(20).optional()
+    color: z.string().max(20).optional(),
+    requiredFacetKeys: z.array(z.string().min(1).max(80)).max(32).optional()
   })
   .refine((value) => Object.keys(value).length > 0, "At least one field must be provided");
 
 const normalizeName = (value: string) => value.trim().toLowerCase();
 
-type Membership = {
-  userId: string;
-  role: "owner" | "editor" | "viewer";
-};
-
-const isMutationRole = (role: Membership["role"]) => role === "owner" || role === "editor";
-
-const resolveGroupMembership = async (
-  app: FastifyInstance,
-  groupId: string,
-  clerkUserIdHeader: unknown
-): Promise<Membership | null> => {
-  const clerkUserId = Array.isArray(clerkUserIdHeader)
-    ? clerkUserIdHeader[0]?.toString()
-    : clerkUserIdHeader?.toString();
-
-  if (!clerkUserId) {
-    return null;
+const validateRequiredFacetKeys = async (app: Parameters<FastifyPluginAsync>[0], keys: string[]) => {
+  if (keys.length === 0) {
+    return [];
   }
 
   const rows = (await app.sql`
-    select
-      u.id::text as user_id,
-      gm.role::text as role
-    from users u
-    join group_memberships gm on gm.user_id = u.id
-    where gm.group_id = ${groupId}::uuid
-      and u.clerk_user_id = ${clerkUserId}
-    limit 1
-  `) as { user_id: string; role: "owner" | "editor" | "viewer" }[];
+    select key
+    from system_facet_definitions
+    where is_active = true
+      and key = any(${keys}::text[])
+  `) as { key: string }[];
 
-  if (rows.length === 0) {
-    return null;
-  }
-
-  return {
-    userId: rows[0].user_id,
-    role: rows[0].role
-  };
+  return keys.filter((key) => !rows.some((row) => row.key === key));
 };
 
 const taxonomyRoute: FastifyPluginAsync = async (app) => {
@@ -104,6 +82,7 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
           n.category,
           n.icon_key,
           n.color,
+          n.required_facet_keys,
           0::int as depth
         from taxonomy_nodes n
         where n.group_id = ${params.groupId}::uuid
@@ -119,6 +98,7 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
           c.category,
           c.icon_key,
           c.color,
+          c.required_facet_keys,
           (tree.depth + 1)::int as depth
         from taxonomy_nodes c
         join tree on c.parent_id = tree.id
@@ -133,6 +113,7 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
         t.category,
         t.icon_key,
         t.color,
+        t.required_facet_keys,
         t.depth,
         exists(
           select 1
@@ -149,6 +130,7 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
       category: string;
       icon_key: string;
       color: string | null;
+      required_facet_keys: string[];
       depth: number;
       has_children: boolean;
     }[];
@@ -165,6 +147,7 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
         depth: row.depth,
         iconKey: row.icon_key,
         color: row.color,
+        requiredFacetKeys: row.required_facet_keys,
         hasChildren: row.has_children
       })),
       cursor: null
@@ -179,6 +162,16 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
       return reply.code(403).send({ code: "FORBIDDEN", message: "Insufficient role for taxonomy mutation" });
     }
     const body = createNodeSchema.parse(request.body);
+    const requiredFacetKeys = Array.from(new Set(body.requiredFacetKeys ?? []));
+    const invalidFacetKeys = await validateRequiredFacetKeys(app, requiredFacetKeys);
+
+    if (invalidFacetKeys.length > 0) {
+      return reply.code(400).send({
+        code: "VALIDATION_ERROR",
+        message: "Required facet keys must refer to active system facets",
+        invalidFacetKeys
+      });
+    }
 
     if (body.parentId) {
       const parentRows = (await app.sql`
@@ -216,6 +209,7 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
         category,
         icon_key,
         color,
+        required_facet_keys,
         created_by_user_id
       )
       values (
@@ -226,6 +220,7 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
         ${body.category},
         ${iconKey},
         ${body.color ?? null},
+        ${requiredFacetKeys}::text[],
         ${membership.userId}::uuid
       )
       returning id::text
@@ -264,6 +259,16 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
       return reply.code(403).send({ code: "FORBIDDEN", message: "Insufficient role for taxonomy mutation" });
     }
     const body = createNodeSchema.parse(request.body);
+    const requiredFacetKeys = Array.from(new Set(body.requiredFacetKeys ?? []));
+    const invalidFacetKeys = await validateRequiredFacetKeys(app, requiredFacetKeys);
+
+    if (invalidFacetKeys.length > 0) {
+      return reply.code(400).send({
+        code: "VALIDATION_ERROR",
+        message: "Required facet keys must refer to active system facets",
+        invalidFacetKeys
+      });
+    }
 
     if (body.parentId) {
       const parentRows = (await app.sql`
@@ -294,6 +299,7 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
         category,
         icon_key,
         color,
+        required_facet_keys,
         created_by_user_id
       )
       values (
@@ -304,6 +310,7 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
         ${body.category},
         ${iconKey},
         ${body.color ?? null},
+        ${requiredFacetKeys}::text[],
         ${membership.userId}::uuid
       )
       returning id::text
@@ -342,6 +349,19 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
       return reply.code(403).send({ code: "FORBIDDEN", message: "Insufficient role for taxonomy mutation" });
     }
     const body = updateNodeSchema.parse(request.body);
+    const requiredFacetKeys =
+      body.requiredFacetKeys === undefined ? undefined : Array.from(new Set(body.requiredFacetKeys));
+
+    if (requiredFacetKeys) {
+      const invalidFacetKeys = await validateRequiredFacetKeys(app, requiredFacetKeys);
+      if (invalidFacetKeys.length > 0) {
+        return reply.code(400).send({
+          code: "VALIDATION_ERROR",
+          message: "Required facet keys must refer to active system facets",
+          invalidFacetKeys
+        });
+      }
+    }
 
     const updated = (await app.sql`
       update taxonomy_nodes
@@ -353,6 +373,7 @@ const taxonomyRoute: FastifyPluginAsync = async (app) => {
         end,
         icon_key = coalesce(${body.iconKey ?? null}, icon_key),
         color = coalesce(${body.color ?? null}, color),
+        required_facet_keys = coalesce(${requiredFacetKeys ?? null}::text[], required_facet_keys),
         updated_at = now(),
         version = version + 1
       where id = ${params.nodeId}::uuid

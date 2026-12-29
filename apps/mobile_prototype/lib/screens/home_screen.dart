@@ -20,7 +20,7 @@ class HomeScreen extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          "Tap through core screens and edge-case recovery flows.",
+          "Local-first prototype with map filtering, proximity alerts, and import/export flows.",
           style: Theme.of(context).textTheme.bodyLarge,
         ),
         const SizedBox(height: 20),
@@ -44,12 +44,20 @@ class HomeScreen extends StatelessWidget {
               onSelected: (_) => state.toggleQueueFailures(),
             ),
             FilterChip(
-              selected: !state.hasAnyTags,
-              label: const Text("Empty taxonomy"),
+              selected: state.googleMapsConfigured,
+              label: const Text("Google Maps configured"),
+              onSelected: (_) => state.toggleGoogleMapsConfigured(),
+            ),
+            FilterChip(
+              selected: state.allTrailsIntegrationEnabled,
+              label: const Text("AllTrails enabled (optional)"),
+              onSelected: (_) => state.toggleAllTrailsIntegration(),
+            ),
+            FilterChip(
+              selected: state.notificationsEnabled,
+              label: const Text("Proximity alerts"),
               onSelected: (_) {
-                if (state.hasAnyTags) {
-                  state.clearTags();
-                }
+                state.toggleNotificationsEnabled();
               },
             ),
           ],
@@ -58,9 +66,9 @@ class HomeScreen extends StatelessWidget {
         _Section(
           title: "Primary Flow Screens",
           routes: const [
-            ("Sign In", "/sign-in"),
+            ("Local Profile", "/sign-in"),
             ("Group Select/Create", "/group"),
-            ("Map Home", "/map"),
+            ("Map Home (Google Maps)", "/map"),
             ("Add Place", "/add-place"),
             ("Quick Create", "/quick-create"),
             ("Place Detail", "/place-detail"),

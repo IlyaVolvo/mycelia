@@ -19,6 +19,29 @@ const captureSchema = z.object({
   items: z.array(captureFacetItemSchema).min(1)
 });
 
+const isValidFacetValue = (valueType: string, enumValues: unknown, value: unknown) => {
+  if (value === null) {
+    return true;
+  }
+
+  switch (valueType) {
+    case "date":
+      return typeof value === "string" && z.string().date().safeParse(value).success;
+    case "time":
+      return typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(value);
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "enum":
+      return Array.isArray(enumValues) && enumValues.includes(value);
+    case "string":
+      return typeof value === "string";
+    case "boolean":
+      return typeof value === "boolean";
+    default:
+      return false;
+  }
+};
+
 const facetsRoute: FastifyPluginAsync = async (app) => {
   app.get("/v1/system/facets/definitions", async () => {
     const rows = (await app.sql`
@@ -27,6 +50,9 @@ const facetsRoute: FastifyPluginAsync = async (app) => {
         value_type,
         unit,
         enum_values,
+        display_label,
+        is_searchable,
+        validation_json,
         is_user_editable,
         is_active
       from system_facet_definitions
@@ -37,6 +63,9 @@ const facetsRoute: FastifyPluginAsync = async (app) => {
       value_type: string;
       unit: string | null;
       enum_values: unknown;
+      display_label: string | null;
+      is_searchable: boolean;
+      validation_json: unknown;
       is_user_editable: boolean;
       is_active: boolean;
     }[];
@@ -47,6 +76,9 @@ const facetsRoute: FastifyPluginAsync = async (app) => {
         valueType: row.value_type,
         unit: row.unit,
         enumValues: row.enum_values,
+        displayLabel: row.display_label,
+        searchable: row.is_searchable,
+        validation: row.validation_json,
         isUserEditable: row.is_user_editable,
         isActive: row.is_active
       }))
@@ -67,15 +99,31 @@ const facetsRoute: FastifyPluginAsync = async (app) => {
     if (placeRows.length === 0) {
       return {
         items: [],
-        missing: []
+        missing: [],
+        required: [],
+        missingRequired: []
       };
     }
+
+    const requiredRows = (await app.sql`
+      select distinct required.required_key as key
+      from place_taxonomy_tags ptt
+      join taxonomy_nodes tn on tn.id = ptt.taxonomy_node_id
+      cross join lateral unnest(tn.required_facet_keys) as required(required_key)
+      where ptt.place_id = ${params.placeId}::uuid
+        and ptt.deleted_at is null
+        and tn.group_id = ${params.groupId}::uuid
+        and tn.deleted_at is null
+    `) as { key: string }[];
+    const required = requiredRows.map((row) => row.key);
 
     const rows = (await app.sql`
       select
         d.key,
         d.value_type,
         d.unit,
+        d.display_label,
+        d.is_searchable,
         v.value_json,
         v.captured_at,
         v.source
@@ -89,6 +137,8 @@ const facetsRoute: FastifyPluginAsync = async (app) => {
       key: string;
       value_type: string;
       unit: string | null;
+      display_label: string | null;
+      is_searchable: boolean;
       value_json: unknown | null;
       captured_at: string | null;
       source: string | null;
@@ -100,16 +150,22 @@ const facetsRoute: FastifyPluginAsync = async (app) => {
         key: row.key,
         valueType: row.value_type,
         unit: row.unit,
+        displayLabel: row.display_label,
+        searchable: row.is_searchable,
         value: row.value_json,
         capturedAt: row.captured_at,
         source: row.source
       }));
 
     const missing = rows.filter((row) => row.value_json === null).map((row) => row.key);
+    const presentKeys = new Set(rows.filter((row) => row.value_json !== null).map((row) => row.key));
+    const missingRequired = required.filter((key) => !presentKeys.has(key));
 
     return {
       items,
-      missing
+      missing,
+      required,
+      missingRequired
     };
   });
 
@@ -132,14 +188,49 @@ const facetsRoute: FastifyPluginAsync = async (app) => {
       });
     }
 
+    const definitionsByKey = new Map<
+      string,
+      { id: string; value_type: string; enum_values: unknown }
+    >();
+
     for (const item of body.items) {
+      if (definitionsByKey.has(item.key)) {
+        continue;
+      }
+
       const definitions = (await app.sql`
-        select id::text, is_active, is_user_editable
+        select id::text, value_type, enum_values, is_active
         from system_facet_definitions
         where key = ${item.key}
-      `) as { id: string; is_active: boolean; is_user_editable: boolean }[];
+      `) as { id: string; value_type: string; enum_values: unknown; is_active: boolean }[];
 
-      if (definitions.length === 0 || !definitions[0].is_active) {
+      if (definitions.length > 0 && definitions[0].is_active) {
+        definitionsByKey.set(item.key, definitions[0]);
+      }
+    }
+
+    const invalidKeys = Array.from(
+      new Set(
+        body.items
+          .filter((item) => {
+            const definition = definitionsByKey.get(item.key);
+            return definition && !isValidFacetValue(definition.value_type, definition.enum_values, item.value);
+          })
+          .map((item) => item.key)
+      )
+    );
+
+    if (invalidKeys.length > 0) {
+      return reply.code(400).send({
+        code: "VALIDATION_ERROR",
+        message: "Facet values must match their system definition",
+        invalidKeys
+      });
+    }
+
+    for (const item of body.items) {
+      const definition = definitionsByKey.get(item.key);
+      if (!definition) {
         continue;
       }
 
@@ -154,7 +245,7 @@ const facetsRoute: FastifyPluginAsync = async (app) => {
         )
         values (
           ${params.placeId}::uuid,
-          ${definitions[0].id}::uuid,
+          ${definition.id}::uuid,
           ${JSON.stringify(item.value)}::jsonb,
           now(),
           ${item.source},

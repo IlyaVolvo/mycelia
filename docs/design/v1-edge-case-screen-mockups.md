@@ -1,5 +1,7 @@
 # Mycelia v1 Edge-Case Screen Mockups
 
+> Superseded by `v2-navigation-and-screens.md`. Kept for history.
+
 This document specifies medium-fidelity edge-case interactions that complement the primary flow.
 
 Companion specs:

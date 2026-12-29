@@ -1,13 +1,15 @@
 # Mycelia v1 Detailed Design
 
+> Updated direction: tag-based proximity alerts are the core feature. Navigation and screens are now defined in `v2-navigation-and-screens.md`, alert behavior in `v2-proximity.md`, independent collections in `v2-collections.md`, suggestions in `v2-suggest.md`, ranked places in `v2-best-places.md`, adding conditions and criteria in `v2-criteria.md`, and visits and exploration in `v2-visits.md`. Where this document differs, the v2 documents win.
+
 ## Decisions Locked
 - Mobile app: Flutter.
 - Backend API: Node.js + Fastify.
-- Database: Neon Postgres + PostGIS.
-- Auth: Clerk.
-- Storage: Cloudflare R2 for photos, Neon for metadata.
-- Map provider: Google Maps.
-- Offline model: local-first with queued sync operations.
+- Database: local SQLite on-device; no external database is required.
+- Identity: local profile for the initial local-only product.
+- Photos: app-managed local files; the database stores references and metadata only.
+- Map provider: OpenStreetMap tiles through `flutter_map` in version 1 (was Google Maps).
+- Data model: local-first with no remote sync requirement in v1.
 
 ## Scope
 - Create places from current GPS, map tap, or photo EXIF.
@@ -23,17 +25,16 @@
 ## Initial Architecture
 Client:
 - Flutter UI with map-first screen as entry point.
-- SQLite local store for offline state.
-- Sync engine for push/pull operations.
+- SQLite local store is the source of truth for application metadata.
+- Photo binaries live in app-managed storage and are referenced from SQLite.
 
-Backend:
-- Fastify REST API.
-- Neon as primary data store.
-- R2 signed uploads for photo binaries.
+Prototype backend:
+- The existing Fastify API currently uses Neon and is not required by the local-only app data model.
 
 Data:
-- Soft-delete and version fields for sync-safe mutations.
-- PostGIS geography index for nearby search.
+- Soft-delete and version fields preserve recovery and future migration options.
+- Coordinates are stored as latitude/longitude; nearby calculations happen on-device.
+- SQLite schema: `db/sqlite/0001_local_schema.sql`.
 
 ## First Implementation Slice (M1)
 - API bootstrap and typed config.
@@ -44,10 +45,12 @@ Data:
 - Health endpoint with DB liveness check.
 
 ## Current Priority Order (User-Driven)
-1. Application-level tags and filters UX/data flows.
-2. API-first roadmap for tags/filters and dedup behavior.
-3. Proximity notifications, authentication/authorization, sharing, and import/export decisions later.
-4. Conflict resolution as the last feature, kept intentionally simple.
+1. Proximity alerts driven by tag rules, starting with a background-location check on a real iPhone.
+2. Native iPhone foundation: SQLite storage, map, places, visits, tags and filters.
+3. Import and export (GeoJSON, CSV).
+4. Suggest: what, when and where to go, from tags, season and weather. Includes Best places: places ranked by the user's own goals (`v2-best-places.md`).
+5. Android.
+6. Accounts, sharing, sync and conflict resolution.
 
 ## Tags and Filters Decisions (Locked)
 - Tag model: hierarchical-capable taxonomy with parent-child relationships in storage.
@@ -80,8 +83,6 @@ Data:
 ## Deferred for Later Design Iterations
 - Authentication and authorization behavior details.
 - Sharing model behavior details.
-- Import/export UX details.
-- Proximity alert policy and device constraints.
 - Advanced conflict visibility UX.
 
 ## Terminology
@@ -104,6 +105,9 @@ Data:
 	- temperature_c
 	- gps_accuracy_m
 	- altitude_m (when available)
+	- searchable_description
+- Facet definitions carry display labels, type/validation metadata, units, and a searchable flag.
+- Facets remain optional by default. Taxonomy nodes may list active facet keys as required; missing required values are reported as completeness state but do not block saves.
 - Missing-data policy for v1 facets:
 	- weather_condition and temperature_c may be null,
 	- app shows a subtle availability indicator instead of warnings,
@@ -116,7 +120,8 @@ Data:
 - Last-writer-wins with lightweight audit visibility is sufficient for expected rarity.
 
 ## Open Follow-Ups (Non-Blocking)
-- Final geofencing plugin selection after device spike.
+- Confirm on a device that region alerts arrive with the app closed (see `v2-proximity.md`).
+- Map tiles: OpenStreetMap's free servers are for light use. Choose a provider before release, preferably one that allows offline maps.
 - GPX support decision for post-v1 extension.
 
 ## Companion Documents

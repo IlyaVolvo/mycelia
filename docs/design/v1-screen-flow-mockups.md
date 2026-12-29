@@ -1,5 +1,7 @@
 # Mycelia v1 Application Flow + Screen Mockups
 
+> Superseded by `v2-navigation-and-screens.md` and `mocks/v2-screens.html`. Kept for history.
+
 This document turns the v1 product decisions into a concrete interaction flow with low-fidelity screen mockups.
 
 ## 1. End-to-End Flow (Primary Path)

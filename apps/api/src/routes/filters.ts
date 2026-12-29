@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 
+import { isMutationRole, resolveGroupMembership } from "../auth.js";
 import {
   normalizeTaxonomyFilter,
   type TaxonomyClosureEdge
@@ -28,7 +29,7 @@ const previewSchema = z.object({
 });
 
 const saveFilterSchema = z.object({
-  createdByUserId: z.string().uuid(),
+  createdByUserId: z.string().uuid().optional(),
   name: z.string().min(1).max(120),
   criteria: z.object({
     includeNodeIds: z.array(z.string().uuid()).default([]),
@@ -46,8 +47,17 @@ const patchFilterSchema = z
   .refine((value) => Object.keys(value).length > 0, "At least one field must be provided");
 
 const filtersRoute: FastifyPluginAsync = async (app) => {
-  app.post("/v1/groups/:groupId/filters/preview", async (request) => {
+  app.post("/v1/groups/:groupId/filters/preview", async (request, reply) => {
     const params = groupParamsSchema.parse(request.params);
+    const membership = await resolveGroupMembership(app, params.groupId, request.headers["x-clerk-user-id"]);
+
+    if (!membership) {
+      return reply.code(403).send({
+        code: "FORBIDDEN",
+        message: "User is not a group member"
+      });
+    }
+
     const body = previewSchema.parse(request.body);
 
     let closureEdges = body.closureEdges as TaxonomyClosureEdge[];
@@ -150,8 +160,16 @@ const filtersRoute: FastifyPluginAsync = async (app) => {
     };
   });
 
-  app.get("/v1/groups/:groupId/filters", async (request) => {
+  app.get("/v1/groups/:groupId/filters", async (request, reply) => {
     const params = groupParamsSchema.parse(request.params);
+    const membership = await resolveGroupMembership(app, params.groupId, request.headers["x-clerk-user-id"]);
+
+    if (!membership) {
+      return reply.code(403).send({
+        code: "FORBIDDEN",
+        message: "User is not a group member"
+      });
+    }
 
     const rows = (await app.sql`
       select
@@ -188,7 +206,17 @@ const filtersRoute: FastifyPluginAsync = async (app) => {
 
   app.post("/v1/groups/:groupId/filters", async (request, reply) => {
     const params = groupParamsSchema.parse(request.params);
+    const membership = await resolveGroupMembership(app, params.groupId, request.headers["x-clerk-user-id"]);
+
+    if (!membership || !isMutationRole(membership.role)) {
+      return reply.code(403).send({
+        code: "FORBIDDEN",
+        message: "Insufficient role to save a filter"
+      });
+    }
+
     const body = saveFilterSchema.parse(request.body);
+    const createdByUserId = body.createdByUserId ?? membership.userId;
 
     const inserted = (await app.sql`
       insert into saved_filters (
@@ -201,7 +229,7 @@ const filtersRoute: FastifyPluginAsync = async (app) => {
         ${params.groupId}::uuid,
         ${body.name},
         ${JSON.stringify(body.criteria)}::jsonb,
-        ${body.createdByUserId}::uuid
+        ${createdByUserId}::uuid
       )
       returning id::text
     `) as { id: string }[];
@@ -211,6 +239,15 @@ const filtersRoute: FastifyPluginAsync = async (app) => {
 
   app.patch("/v1/groups/:groupId/filters/:filterId", async (request, reply) => {
     const params = filterParamsSchema.parse(request.params);
+    const membership = await resolveGroupMembership(app, params.groupId, request.headers["x-clerk-user-id"]);
+
+    if (!membership || !isMutationRole(membership.role)) {
+      return reply.code(403).send({
+        code: "FORBIDDEN",
+        message: "Insufficient role to update a filter"
+      });
+    }
+
     const body = patchFilterSchema.parse(request.body);
 
     const updated = (await app.sql`
@@ -234,6 +271,14 @@ const filtersRoute: FastifyPluginAsync = async (app) => {
 
   app.delete("/v1/groups/:groupId/filters/:filterId", async (request, reply) => {
     const params = filterParamsSchema.parse(request.params);
+    const membership = await resolveGroupMembership(app, params.groupId, request.headers["x-clerk-user-id"]);
+
+    if (!membership || !isMutationRole(membership.role)) {
+      return reply.code(403).send({
+        code: "FORBIDDEN",
+        message: "Insufficient role to delete a filter"
+      });
+    }
 
     const deleted = (await app.sql`
       update saved_filters

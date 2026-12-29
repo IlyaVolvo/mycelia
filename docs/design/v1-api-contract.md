@@ -50,6 +50,7 @@ Response:
       "depth": 0,
       "iconKey": "species-default",
       "color": null,
+      "requiredFacetKeys": [],
       "hasChildren": true
     }
   ],
@@ -68,12 +69,14 @@ Request:
   "category": "species",
   "parentId": "uuid-or-null",
   "iconKey": "mushroom-chanterelle",
-  "color": "#D9A23A"
+  "color": "#D9A23A",
+  "requiredFacetKeys": ["observed_date", "weather_condition"]
 }
 ```
 
 Rules:
 - `category` required.
+- `requiredFacetKeys` is optional and defaults to an empty list. Keys must identify active system facets.
 - For default flow, parent should be root category or null based on UX step.
 - If `iconKey` omitted, API applies category default icon.
 
@@ -235,6 +238,9 @@ Response:
       "key": "temperature_c",
       "valueType": "number",
       "unit": "celsius",
+      "displayLabel": "Temperature",
+      "searchable": false,
+      "validation": { "type": "number" },
       "isUserEditable": false
     }
   ]
@@ -256,13 +262,17 @@ Response:
       "source": "device"
     }
   ],
-  "missing": ["temperature_c", "weather_condition"]
+  "missing": ["temperature_c", "weather_condition"],
+  "required": ["observed_date", "weather_condition"],
+  "missingRequired": ["weather_condition"]
 }
 ```
 
 Notes:
 - Facets are read-only in v1.
-- Missing environmental values are normal and should not be treated as errors.
+- Facet values are optional by default. `required` contains keys required by tags assigned to the place; `missingRequired` reports any required values not captured yet.
+- Missing values do not block place or tag saves; clients can display `missingRequired` as a completeness indicator.
+- Definitions are application-managed and may add display, validation, and search metadata without changing the route contract.
 
 ### 7.3 Upsert place facets (system/internal)
 `POST /groups/{groupId}/places/{placeId}/facets/system-capture`
@@ -280,6 +290,12 @@ Request:
 
 Permissions:
 - Called by trusted app path with user auth context; not exposed as manual facet editor.
+
+### 7.4 Searchable facets
+`GET /places/nearby?groupId={groupId}&latitude={latitude}&longitude={longitude}&search={query}`
+
+- `search` is optional. When supplied, it matches place names, place descriptions, and values of active facet definitions marked `searchable`.
+- Missing searchable facet values are ignored.
 
 ## 8) Role and Authorization Rules
 - Viewer:

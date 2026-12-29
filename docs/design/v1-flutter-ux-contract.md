@@ -1,5 +1,7 @@
 # Mycelia v1 Flutter UX Contract
 
+> Partly superseded: screens and navigation are now in `v2-navigation-and-screens.md`. The component and tag rules here still apply unless v2 says otherwise.
+
 This contract defines the exact v1 mobile UX behavior for tags, filters, and system facets.
 
 ## 1) UX Principles
